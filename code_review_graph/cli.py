@@ -172,69 +172,22 @@ def _handle_init(args: argparse.Namespace) -> None:
     print("  2. Restart your AI coding tool to pick up the new config")
 
 
-def _run_post_processing(store: object) -> None:
-    """Run post-build steps: signatures, FTS indexing, flow detection, communities.
+def _cli_post_process(store: object) -> None:
+    """Run shared post-processing pipeline and print summary for each step."""
+    from .postprocessing import run_post_processing
 
-    Mirrors the post-processing in tools/build.py. Each step is non-fatal;
-    failures are logged and skipped so the build result is never lost.
-    """
-    import sqlite3
-
-    # Compute signatures for nodes that don't have them
-    try:
-        rows = store.get_nodes_without_signature()  # type: ignore[attr-defined]
-        for row in rows:
-            node_id, name, kind, params, ret = row[0], row[1], row[2], row[3], row[4]
-            if kind in ("Function", "Test"):
-                sig = f"def {name}({params or ''})"
-                if ret:
-                    sig += f" -> {ret}"
-            elif kind == "Class":
-                sig = f"class {name}"
-            else:
-                sig = name
-            store.update_node_signature(node_id, sig[:512])  # type: ignore[attr-defined]
-        store.commit()  # type: ignore[attr-defined]
-        sig_count = len(rows) if rows else 0
-        if sig_count:
-            print(f"Signatures computed: {sig_count} nodes")
-    except (sqlite3.OperationalError, TypeError, KeyError, AttributeError) as e:
-        store.rollback()
-        logging.warning("Signature computation skipped: %s", e)
-
-    # Rebuild FTS index
-    try:
-        from .search import rebuild_fts_index
-
-        fts_count = rebuild_fts_index(store)
-        print(f"FTS indexed: {fts_count} nodes")
-    except (sqlite3.OperationalError, ImportError, AttributeError) as e:
-        store.rollback()
-        logging.warning("FTS index rebuild skipped: %s", e)
-
-    # Trace execution flows
-    try:
-        from .flows import store_flows as _store_flows
-        from .flows import trace_flows as _trace_flows
-
-        flows = _trace_flows(store)
-        count = _store_flows(store, flows)
-        print(f"Flows detected: {count}")
-    except (sqlite3.OperationalError, ImportError, AttributeError) as e:
-        store.rollback()
-        logging.warning("Flow detection skipped: %s", e)
-
-    # Detect communities
-    try:
-        from .communities import detect_communities as _detect_communities
-        from .communities import store_communities as _store_communities
-
-        comms = _detect_communities(store)
-        count = _store_communities(store, comms)
-        print(f"Communities: {count}")
-    except (sqlite3.OperationalError, ImportError, AttributeError) as e:
-        store.rollback()
-        logging.warning("Community detection skipped: %s", e)
+    pp = run_post_processing(store)  # type: ignore[arg-type]
+    if pp.get("signatures_computed"):
+        print(f"Signatures: {pp['signatures_computed']} nodes")
+    if pp.get("fts_indexed"):
+        print(f"FTS indexed: {pp['fts_indexed']} nodes")
+    if pp.get("flows_detected") is not None:
+        print(f"Flows: {pp['flows_detected']}")
+    if pp.get("communities_detected") is not None:
+        print(f"Communities: {pp['communities_detected']}")
+    if pp.get("warnings"):
+        for w in pp["warnings"]:
+            print(f"  Warning: {w}")
 
 
 def main() -> None:
@@ -601,7 +554,7 @@ def main() -> None:
 
     # Commands that delegate to tool functions which create their own GraphStore.
     # We skip opening a redundant store for these.
-    DELEGATED_COMMANDS = {
+    delegated_commands = {
         "query", "impact", "search", "flows", "flow",
         "communities", "community", "architecture",
         "large-functions", "refactor",
@@ -624,13 +577,13 @@ def main() -> None:
 
     # For delegated commands, warn if the graph hasn't been built yet, then
     # delegate directly to the tool functions (they manage their own store).
-    if args.command in DELEGATED_COMMANDS:
+    if args.command in delegated_commands:
         if not db_path.exists():
             print(
-                "WARNING: Graph not built yet. "
+                "Error: Graph not built yet. "
                 "Run 'code-review-graph build' first."
             )
-            print()
+            sys.exit(1)
         _run_delegated_command(args, repo_root)
         return
 
@@ -661,7 +614,7 @@ def main() -> None:
             )
             if result["errors"]:
                 print(f"Errors: {len(result['errors'])}")
-            _run_post_processing(store)
+            _cli_post_process(store)
 
         elif args.command == "update":
             result = incremental_update(repo_root, store, base=args.base)
@@ -670,7 +623,7 @@ def main() -> None:
                 f"{result['total_nodes']} nodes, {result['total_edges']} edges"
             )
             if result.get("files_updated", 0) > 0:
-                _run_post_processing(store)
+                _cli_post_process(store)
 
         elif args.command == "status":
             stats = store.get_stats()
@@ -696,7 +649,8 @@ def main() -> None:
                 )
 
         elif args.command == "watch":
-            watch(repo_root, store)
+            from .postprocessing import run_post_processing
+            watch(repo_root, store, on_files_updated=run_post_processing)
 
         elif args.command == "visualize":
             from .visualization import generate_html
