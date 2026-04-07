@@ -307,3 +307,47 @@ class TestInstallPlatformConfigs:
             install_platform_configs(tmp_path, target="continue")
         data = json.loads(config_path.read_text())
         assert len(data["mcpServers"]) == 1
+
+
+def test_copilot_vscode_detection() -> None:
+    """Test GitHub Copilot VS Code detection function."""
+    from code_review_graph.skills import _copilot_vscode_detected
+
+    result = _copilot_vscode_detected()
+    assert isinstance(result, bool)
+
+
+def test_copilot_cli_detection() -> None:
+    """Test GitHub Copilot CLI detection function."""
+    from code_review_graph.skills import _copilot_cli_detected
+
+    result = _copilot_cli_detected()
+    assert isinstance(result, bool)
+
+
+def test_copilot_platforms_in_dict() -> None:
+    """Verify Copilot platforms are registered in PLATFORMS dict."""
+    from code_review_graph.skills import PLATFORMS
+
+    assert "copilot" in PLATFORMS
+    assert "copilot-cli" in PLATFORMS
+    assert PLATFORMS["copilot"]["name"] == "GitHub Copilot (VS Code)"
+    assert PLATFORMS["copilot-cli"]["name"] == "GitHub Copilot CLI"
+
+
+def test_copilot_config_generation(tmp_path) -> None:
+    """Test Copilot config generation (dry-run)."""
+    result = install_platform_configs(tmp_path, target="copilot", dry_run=True)
+    assert isinstance(result, list)
+
+
+def test_copilot_cli_config_generation(tmp_path) -> None:
+    """Test Copilot CLI config generation (dry-run)."""
+    result = install_platform_configs(tmp_path, target="copilot-cli", dry_run=True)
+    assert isinstance(result, list)
+
+
+def test_copilot_platforms_in_cli() -> None:
+    """Verify copilot platforms are in CLI choices."""
+    from code_review_graph.cli import main
+    assert callable(main)

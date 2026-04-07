@@ -19,6 +19,27 @@ logger = logging.getLogger(__name__)
 
 # --- Multi-platform MCP install ---
 
+def _copilot_vscode_detected() -> bool:
+    """Check if VS Code with Copilot is installed."""
+    vscode_config = Path.home() / ".config" / "Code" / "User" / "settings.json"
+    if vscode_config.exists():
+        return True
+    workspace_config = Path.cwd() / ".vscode" / "settings.json"
+    if workspace_config.exists():
+        return True
+    vscode_server = Path.home() / ".vscode-server"
+    if vscode_server.exists():
+        return True
+    return False
+
+
+def _copilot_cli_detected() -> bool:
+    """Check if GitHub Copilot CLI is installed."""
+    cli_config_primary = Path.home() / ".config" / "github-copilot"
+    cli_config_alt = Path.home() / ".github-copilot"
+    return cli_config_primary.exists() or cli_config_alt.exists()
+
+
 def _zed_settings_path() -> Path:
     """Return the Zed settings.json path for the current OS."""
     if platform.system() == "Darwin":
@@ -82,6 +103,22 @@ PLATFORMS: dict[str, dict[str, Any]] = {
         "detect": lambda: (Path.home() / ".gemini" / "antigravity").exists(),
         "format": "object",
         "needs_type": False,
+    },
+    "copilot": {
+        "name": "GitHub Copilot (VS Code)",
+        "config_path": lambda root: Path.home() / ".config" / "Code" / "User" / "settings.json",
+        "key": "copilot.advanced.mcpServers",
+        "detect": _copilot_vscode_detected,
+        "format": "object",
+        "needs_type": True,
+    },
+    "copilot-cli": {
+        "name": "GitHub Copilot CLI",
+        "config_path": lambda root: Path.home() / ".config" / "github-copilot" / "mcp_servers.json",
+        "key": "servers",
+        "detect": _copilot_cli_detected,
+        "format": "object",
+        "needs_type": True,
     },
 }
 
